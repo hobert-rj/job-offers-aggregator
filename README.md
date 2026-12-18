@@ -1,368 +1,271 @@
-Below is an updated version of your README file with a dedicated note before the end-to-end testing instructions. This note reminds users to start the test database and configure the `.env.test` file before running the e2e tests.
+# my-job-offers-app
 
----
-
-```markdown
-# My Job Offers App
-
-My Job Offers App is a backend application built with NestJS and TypeScript that integrates with two external APIs to fetch job offer data in different formats. The application transforms the data into a unified structure, stores the transformed job offers in a PostgreSQL database via TypeORM, and exposes a REST API endpoint to retrieve and filter these offers. It also supports scheduled data fetching with a cron job and employs an exponential backoff strategy to retry operations on transient errors.
-
-## Table of Contents
-
-- [Features](#features)
-- [Architecture & Design Patterns](#architecture--design-patterns)
-- [Folder Structure](#folder-structure)
-- [Setup Instructions](#setup-instructions)
-  - [Prerequisites](#prerequisites)
-  - [Installation](#installation)
-  - [Environment Configuration](#environment-configuration)
-  - [Docker Configuration](#docker-configuration)
-- [Running the Application](#running-the-application)
-- [API Documentation](#api-documentation)
-- [Testing](#testing)
-- [Scripts](#scripts)
-- [Contributing](#contributing)
-- [License](#license)
+NestJS backend that fetches job offers from two external providers on a schedule, normalizes them into a single schema, stores them in PostgreSQL, and serves them through a filterable REST API.
 
 ## Features
 
-- **Data Transformation:**  
-  Integrates with two external APIs and converts job offer data from different structures into a unified format using adapter and strategy patterns.
-- **Database Storage:**  
-  Persists transformed job offers in a PostgreSQL database with TypeORM while preventing duplicate entries via unique constraints.
-- **REST API:**  
-  Exposes a `/api/job-offers` endpoint that supports filtering (by title, location, salary range) and pagination.
-- **Scheduled Data Fetching:**  
-  Uses a cron job to periodically fetch and update job offers.
-- **Exponential Backoff:**  
-  Implements a retry helper with exponential backoff for handling transient errors.
-- **Comprehensive Testing:**  
-  Includes unit and integration tests (using Jest) that are co‑located with their code files (e.g., in the same folders as the code being tested).
+- **Scheduled ingestion** — a cron job periodically fetches job offers from two external providers. The schedule is configurable with `JOB_FETCH_CRON` and defaults to every minute.
+- **Normalization** — each provider has its own adapter and transformer that convert provider-specific payloads into a unified `JobOffer` entity.
+- **PostgreSQL persistence** — stores job offers through TypeORM. A unique constraint on `(provider, originalJobId)` prevents duplicate entries.
+- **REST API** — `GET /api/job-offers` with filtering (`title`, `location`, `salaryMin`, `salaryMax`) and pagination (`page`, `limit`).
+- **Swagger UI** — interactive API documentation served at `/api-docs`.
+- **Retries with exponential backoff** — database reads are wrapped in a retry helper (2 retries by default, starting at 1 second and doubling each attempt).
+- **Tests** — unit tests colocated with the source files and e2e tests under `test/`.
 
-## Architecture & Design Patterns
+## Tech stack
 
-The project is built with a modular architecture in NestJS and leverages several design patterns:
+- NestJS 11, TypeScript 5.7, Node.js 20+
+- PostgreSQL 17 with TypeORM 0.3 (`pg`)
+- `@nestjs/schedule` for cron jobs, `@nestjs/axios` for HTTP calls
+- `@nestjs/swagger`, `class-validator`, `class-transformer`
+- Jest and Supertest for tests
+- Docker Compose for local PostgreSQL
 
-- **Adapter Pattern:**  
-  Each external API is encapsulated by its own adapter (e.g., `api1.adapter.ts`, `api2.adapter.ts`).
-- **Strategy Pattern:**  
-  Dedicated transformer functions (e.g., in `job-offer.transformer.ts`) convert API responses to a unified format.
-- **Repository Pattern:**  
-  Database operations are abstracted behind a repository service, decoupling data access from business logic.
-- **Exponential Backoff:**  
-  A helper function (`retry-with-exponential-backoff.ts`) is used to retry failed asynchronous operations with increasing delays.
-- **Scheduled Tasks:**  
-  A cron job periodically triggers the API integration service to fetch and update job offers.
+## Project structure
 
-## Folder Structure
-
-```plaintext
-my-job-offers-app/
-├── src/
-│   ├── app.module.ts                // Root module
-│   ├── main.ts                      // Application entry point
-│   ├── config/                      // Configuration files & environment settings
-│   ├── modules/
-│   │   ├── job-offers/              // Job Offers module
-│   │   │   ├── dto/                 // Data Transfer Objects (e.g., job-offer.dto.ts)
-│   │   │   ├── entities/            // Database entities (e.g., job-offer.entity.ts)
-│   │   │   ├── repositories/        // Database repositories (e.g., job-offers.repository.ts)
-│   │   │   ├── job-offers.controller.ts   // REST API controller
-│   │   │   ├── job-offers.service.ts        // Business logic and error handling
-│   │   └── api-integration/         // External API integration module
-│   │       ├── adapters/            // Adapters for external APIs
-│   │       │   ├── api1.adapter.ts
-│   │       │   └── api2.adapter.ts
-│   │       ├── transformers/        // Transformation functions (job-offer.transformer.ts)
-│   │       └── api-integration.service.ts   // Coordinates API calls, transformation, and storage
-│   ├── scheduler/                   // Cron job for scheduled data fetching
-│   └── shared/                      // Shared utilities (logger, retry helper, etc.)
-├── test/                            // Integration tests (e.g., for API endpoints)
-├── docker-compose.yml               // Docker Compose for development (and can be used in production)
-├── docker-compose-test.yml          // Docker Compose for testing PostgreSQL
-├── .env.example                     // Example environment configuration (copy to .env)
-├── .env.test.example                // Example test environment configuration (copy to .env.test)
-├── package.json                     // Project dependencies and scripts
-└── README.md                        // Project documentation (this file)
+```text
+src/
+├── app.module.ts                    # Root module: config, TypeORM, scheduler, feature modules
+├── main.ts                          # Application entry point (loads .env, starts Nest)
+├── setup.ts                         # Swagger, global ValidationPipe, ClassSerializerInterceptor
+├── scheduler/
+│   └── fetch-job-offers.job.ts      # Cron job that starts ingestion
+├── modules/
+│   ├── api-integration/
+│   │   ├── api-integration.module.ts
+│   │   ├── api-integration/
+│   │   │   └── api-integration.service.ts   # Fetches, transforms, and stores provider jobs
+│   │   ├── adapters/
+│   │   │   ├── api1.adapter.ts      # Provider 1 HTTP client
+│   │   │   └── api2.adapter.ts      # Provider 2 HTTP client
+│   │   └── transformers/
+│   │       └── job-offer.transformer.ts     # Provider payloads → unified JobOffer shape
+│   └── job-offers/
+│       ├── job-offers.module.ts
+│       ├── dto/
+│       │   ├── job-offer.dto.ts     # Query params (JobOfferQueryDto)
+│       │   ├── job-offer-output.dto.ts
+│       │   └── job-offers-response.dto.ts
+│       ├── entities/
+│       │   └── job-offer.entity.ts
+│       ├── job-offers/
+│       │   ├── job-offers.controller.ts
+│       │   └── job-offers.service.ts
+│       └── repositories/
+│           └── job-offers.repository.ts
+└── shared/
+    └── helpers/
+        └── retry-with-exponential-backoff.ts
+test/
+├── integration/
+│   ├── api-integration.e2e-spec.ts  # Transformation tests
+│   └── job-offers.e2e-spec.ts       # API tests against PostgreSQL
+├── jest-e2e.json
+└── setup.ts                         # Loads .env.test
 ```
 
-> **Note:** Unit tests are co‑located with their corresponding source files (i.e., next to the code they test) rather than in a separate folder.
+Unit tests (`*.spec.ts`) live next to the files they test.
 
-## Setup Instructions
+## How it works
+
+### 1. Scheduled ingestion
+
+`FetchJobOffersJob` is scheduled with `@Cron(process.env.JOB_FETCH_CRON || CronExpression.EVERY_MINUTE)`. When it fires, it calls `ApiIntegrationService.processAllJobs()`, which runs both provider pipelines concurrently:
+
+- **Provider 1:** `Api1Adapter.fetchJobs()` fetches jobs; `transformProvider1Job()` converts each job.
+- **Provider 2:** `Api2Adapter.fetchJobs()` fetches jobs; `transformProvider2Job()` converts each entry in `data.jobsList`.
+
+Each transformed offer is saved through the TypeORM repository. When a PostgreSQL unique violation (`23505`) occurs, the offer already exists and is skipped with a warning. Errors from one provider are caught and logged inside that provider's pipeline, so they do not stop the other provider.
+
+Provider endpoints are currently defined in the adapters:
+
+- Provider 1: `https://assignment.devotel.io/api/provider1/jobs`
+- Provider 2: `https://assignment.devotel.io/api/provider2/jobs`
+
+### 2. Transformation
+
+| Field | Provider 1 | Provider 2 |
+|---|---|---|
+| `originalJobId` | `jobId` | key in `data.jobsList` |
+| `title` | `title` | `position` |
+| `location` | `details.location` | `location.city` + `, ` + `location.state` |
+| `remote` | `null` (not provided) | `location.remote` |
+| `jobType` | mapped from `details.type` | `null` (not provided) |
+| `salaryMin` / `salaryMax` | parsed from `details.salaryRange` (e.g. `$57k - $127k` → `57000` / `127000`) | `compensation.min` / `compensation.max` |
+| `currency` | `null` (not provided) | mapped from `compensation.currency` |
+| `companyName` | `company.name` | `employer.companyName` |
+| `companyIndustry` | `company.industry` | `null` (not provided) |
+| `companyWebsite` | `null` (not provided) | `employer.website` |
+| `skills` | `skills` | `requirements.technologies` |
+| `postedDate` | `postedDate` | `datePosted` |
+
+Unrecognized job types and currencies fall back to `Other` (`JobTypeEnum.OTHER`, `CurrencyEnum.OTHER`).
+
+### 3. Reading job offers
+
+`JobOffersController` delegates to `JobOffersService`, which wraps the repository query in `retryWithExponentialBackoff(fn, retries = 2, delay = 1000)`. If all attempts fail, the service throws `503 Service Unavailable`.
+
+Results are serialized with `JobOfferOutputDto` (using `@Expose()` and a global `ClassSerializerInterceptor` with the `excludeAll` strategy), and global query validation is handled by `ValidationPipe` with `transform`, `whitelist`, and implicit conversion enabled.
+
+## API
+
+### `GET /api/job-offers`
+
+Returns paginated job offers.
+
+| Query parameter | Type | Required | Description |
+|---|---|---|---|
+| `title` | string | no | Case-insensitive substring match on `title` (`ILIKE`) |
+| `location` | string | no | Case-insensitive substring match on `location` (`ILIKE`) |
+| `salaryMin` | integer ≥ 0 | no | Returns offers whose `salaryMin` is greater than or equal to this value |
+| `salaryMax` | integer ≥ 0 | no | Returns offers whose `salaryMax` is less than or equal to this value |
+| `page` | integer ≥ 1 | no | Page number; defaults to `1` |
+| `limit` | integer ≥ 1 | no | Items per page; defaults to `10` |
+
+Example request:
+
+```http
+GET /api/job-offers?title=Engineer&page=1&limit=10
+```
+
+Example response:
+
+```json
+{
+  "data": [
+    {
+      "id": "1",
+      "provider": "provider1",
+      "originalJobId": "P1-001",
+      "title": "Software Engineer",
+      "location": "New York, NY",
+      "remote": null,
+      "jobType": "Full-Time",
+      "salaryMin": 70000,
+      "salaryMax": 120000,
+      "currency": null,
+      "companyName": "TechCorp",
+      "companyIndustry": "Technology",
+      "companyWebsite": null,
+      "skills": ["JavaScript", "Node.js"],
+      "postedDate": "2025-02-10T05:25:50.190Z",
+      "createdAt": "2025-02-10T05:25:50.190Z",
+      "updatedAt": "2025-02-10T05:25:50.190Z"
+    }
+  ],
+  "total": 1
+}
+```
+
+Interactive docs: `http://localhost:3000/api-docs` (Swagger UI).
+
+## Environment variables
+
+Copy `.env.example` to `.env` and adjust the values:
+
+| Variable | Description |
+|---|---|
+| `PORT` | HTTP port for the API. Defaults to `3000`. |
+| `POSTGRES_HOST` | PostgreSQL host (e.g. `localhost`). |
+| `POSTGRES_PORT` | PostgreSQL port (e.g. `5432` for the development database). |
+| `POSTGRES_USER` | PostgreSQL user. |
+| `POSTGRES_PASSWORD` | PostgreSQL password. |
+| `POSTGRES_DB` | PostgreSQL database name. |
+| `TYPEORM_SYNCHRONIZE` | Set to `true` to let TypeORM create/update tables from entities. |
+| `JOB_FETCH_CRON` | Cron expression for the fetch job. When empty or unset, the job runs every minute (`* * * * *`). |
+
+## Getting started
 
 ### Prerequisites
 
-- **Node.js** (v14 or later recommended)
-- **npm** or **yarn**
-- **Docker** (to run PostgreSQL via Docker Compose)
-- **PostgreSQL** (if you choose to install locally)
+- Node.js 20 or later and npm
+- Docker with Docker Compose (for the provided PostgreSQL services), or a local PostgreSQL instance
 
-### Installation
+### Setup
 
-1. **Clone the repository:**
+1. **Create the environment file:**
 
-   ```bash
-   git clone git@github.com:hobert-rj/my-job-offers-app.git
-   cd my-job-offers-app
-   ```
-
-2. **Install dependencies:**
-
-   ```bash
-   npm install
-   ```
-
-### Environment Configuration
-
-1. **Copy Environment Files:**
-
-   For development/production:
    ```bash
    cp .env.example .env
    ```
-   For testing:
+
+   Update database credentials in `.env` if needed.
+
+2. **Start PostgreSQL:**
+
    ```bash
-   cp .env.test.example .env.test
+   docker compose up -d
    ```
 
-2. **Customize as Needed:**  
-   Edit `.env` and `.env.test` to update values (such as database credentials). For example:
+   This starts the `my-job-offers-app-db` service (`postgres:17`) on host port `5432` with a named volume (`postgres_data`). The Compose file reads `POSTGRES_USER`, `POSTGRES_PASSWORD`, and `POSTGRES_DB` from `.env`.
 
-   ```dotenv
-   # Application
-   PORT=3000
+3. **Install dependencies and start the app:**
 
-   # Postgres Database Configuration
-   POSTGRES_HOST=localhost
-   POSTGRES_PORT=5432
-   POSTGRES_USER=nest_user
-   POSTGRES_PASSWORD=nest_pass
-   POSTGRES_DB=nest_db
-
-   # TypeORM Configuration
-   TYPEORM_CONNECTION=postgres
-   TYPEORM_HOST=localhost
-   TYPEORM_PORT=5432
-   TYPEORM_USERNAME=nest_user
-   TYPEORM_PASSWORD=nest_pass
-   TYPEORM_DATABASE=nest_db
-   TYPEORM_ENTITIES=src/**/*.entity{.ts,.js}
-   TYPEORM_SYNCHRONIZE=true
-
-   # Cron Schedule for fetching job offers (e.g., every 5 minutes)
-   JOB_FETCH_CRON=*/5 * * * *
+   ```bash
+   npm install
+   npm run start:dev
    ```
 
-### Docker Configuration
+   The API is available at `http://localhost:3000` by default, and Swagger UI at `http://localhost:3000/api-docs`.
 
-There are two Docker Compose files provided for PostgreSQL. These files are intended for development and testing, and they can also be used in production if needed.
-
-#### Development/Production Database
-
-- **docker-compose.yml**
-
-  ```yaml
-  version: '3'
-  services:
-    my-job-offers-app-db:
-      image: postgres:17
-      restart: always
-      env_file:
-        - .env
-      ports:
-        - "5432:5432"
-      volumes:
-        - postgres_data:/var/lib/postgresql/data
-
-  volumes:
-    postgres_data:
-  ```
-
-To start the database:
-```bash
-docker compose -f docker-compose.yml up -d
-```
-
-#### Test Database
-
-- **docker-compose-test.yml**
-
-  ```yaml
-  version: '3'
-  services:
-    my-job-offers-app-test-db:
-      image: postgres:17
-      restart: always
-      env_file:
-        - .env.test
-      ports:
-        - "5432:5432"
-      volumes:
-        - postgres_data_test:/var/lib/postgresql/data
-
-  volumes:
-    postgres_data_test:
-  ```
-
-To start the test database:
-```bash
-docker compose -f docker-compose-test.yml up -d
-```
-
-## Running the Application
-
-To run the application in development mode:
+### Production build
 
 ```bash
-npm run start:dev
+npm run build
+npm run start:prod
 ```
 
-The app will run on the port specified in your `.env` file (default is 3000).
+### Running the fetch job on a custom schedule
 
-## API Documentation
+Set `JOB_FETCH_CRON` in `.env` (or in the process environment) before starting the app, for example:
 
-When the application is running, open your browser and navigate to:
-
+```dotenv
+JOB_FETCH_CRON=*/5 * * * *
 ```
-http://localhost:3000/api-docs
-```
-
-This URL loads the Swagger UI, which documents the available endpoints.
-
-### Example Endpoint: `/api/job-offers`
-
-- **Method:** GET
-- **Description:** Retrieves job offers with optional filtering (by title, location, salary range) and supports pagination.
-- **Query Parameters:**
-    - `title` (string): Filter by job title.
-    - `location` (string): Filter by location.
-    - `salaryMin` (number): Minimum salary.
-    - `salaryMax` (number): Maximum salary.
-    - `page` (number): Page number (for pagination).
-    - `limit` (number): Number of items per page.
-- **Example Request:**
-
-  ```
-  GET /api/job-offers?title=Engineer&page=1&limit=10
-  ```
-
-- **Example Response:**
-
-  ```json
-  {
-    "data": [
-      {
-        "id": 1,
-        "title": "Software Engineer",
-        "location": "New York, NY",
-        "remote": false,
-        "jobType": "Full-Time",
-        "salaryMin": 70000,
-        "salaryMax": 120000,
-        "currency": "USD",
-        "companyName": "TechCorp",
-        "companyIndustry": "Technology",
-        "companyWebsite": "https://techcorp.com",
-        "skills": ["JavaScript", "Node.js"],
-        "postedDate": "2025-02-10T05:25:50.190Z",
-        "createdAt": "...",
-        "updatedAt": "..."
-      }
-    ],
-    "total": 1
-  }
-  ```
 
 ## Testing
 
-### Running All Tests
-
-To run all unit and integration tests:
+### Unit tests
 
 ```bash
-npm run test
+npm test
 ```
 
-> **Note:**  
-> Unit tests are co‑located with their corresponding source files. Integration tests are located in the `test/` folder.
+Runs Jest tests matching `src/**/*.spec.ts`, covering adapters, the transformer, services, the controller, the repository, and the retry helper. Coverage can be generated with `npm run test:cov`.
 
-### Running End-to-End Tests
+### End-to-end tests
 
-Before running end-to-end tests, **ensure that:**
-1. You have started the test database by running:
-   ```bash
-   docker compose -f docker-compose-test.yml up -d
-   ```
-2. You have copied and configured the test environment file:
-   ```bash
-   cp .env.test.example .env.test
-   ```
-   Then update `.env.test` with the appropriate values (e.g., test database credentials).
-
-To run end-to-end tests:
+E2E tests live in `test/integration/` and load their configuration from `.env.test` (see `test/setup.ts`). `job-offers.e2e-spec.ts` connects to PostgreSQL, clears the `job_offers` table, and seeds test records, so use the dedicated test database:
 
 ```bash
+cp .env.test.example .env.test
+docker compose -f docker-compose-test.yml up -d
 npm run test:e2e
 ```
 
-### Test Coverage
+`docker-compose-test.yml` starts `my-job-offers-app-test-db` (`postgres:17`) on host port `5433` with its own `postgres_data_test` volume and reads its credentials from `.env.test`. `.env.test.example` already sets `POSTGRES_PORT=5433` to match.
 
-The project includes:
-- **Unit Tests:** For services, controllers, and helpers (such as the retry helper).
-- **Integration Tests:** For API endpoints, data transformation, and external API integration.
+Stop a database service with `docker compose down` (or `docker compose -f docker-compose-test.yml down`; add `-v` to remove its volume).
 
 ## Scripts
 
-Key scripts defined in `package.json`:
+| Command | Description |
+|---|---|
+| `npm run build` | Compile the NestJS app (`nest build`) |
+| `npm run start` | Start the app (`nest start`) |
+| `npm run start:dev` | Start in watch mode |
+| `npm run start:debug` | Start in debug + watch mode |
+| `npm run start:prod` | Run the compiled app (`node dist/main`) |
+| `npm run lint` | Run ESLint with `--fix` |
+| `npm run format` | Run Prettier on `src/**/*.ts` and `test/**/*.ts` |
+| `npm test` | Run unit tests with Jest |
+| `npm run test:watch` | Run unit tests in watch mode |
+| `npm run test:cov` | Run unit tests with coverage |
+| `npm run test:e2e` | Run e2e tests with `test/jest-e2e.json` |
 
-- **Build the project:**
-  ```bash
-  npm run build
-  ```
-- **Start in development mode:**
-  ```bash
-  npm run start:dev
-  ```
-- **Run tests:**
-  ```bash
-  npm run test
-  ```
-- **Run end-to-end tests:**
-  ```bash
-  npm run test:e2e
-  ```
-- **Lint the code:**
-  ```bash
-  npm run lint
-  ```
-- **Format the code:**
-  ```bash
-  npm run format
-  ```
+## Notes
 
-## Contributing
-
-Contributions are welcome! To contribute:
-1. Fork the repository.
-2. Create a feature branch: `git checkout -b feature/my-new-feature`
-3. Commit your changes: `git commit -am 'Add new feature'`
-4. Push to your branch: `git push origin feature/my-new-feature`
-5. Open a pull request.
-
-## License
-
-This project is licensed under the MIT License. See the [LICENSE](LICENSE) file for details.
-```
-
----
-
-### Final Note
-
-- **Environment Files:**  
-  Copy `.env.example` to `.env` for development/production and `.env.test.example` to `.env.test` for testing. Customize them as needed.
-- **Docker Files:**  
-  Use `docker-compose.yml` for development/production and `docker-compose-test.yml` for testing.  
-- **Testing:**  
-  **Important:** Before running end-to-end tests, ensure the test database is up and the test environment file is correctly configured.
-
-This README now clearly instructs users to prepare the test environment before running e2e tests.
+- This is a backend service only; there is no frontend UI. Swagger UI is available when the server is running.
+- Provider URLs are currently hard-coded in `api1.adapter.ts` and `api2.adapter.ts`.
+- The database schema is created through TypeORM synchronization (`TYPEORM_SYNCHRONIZE`); no migrations are included.
+- `retryWithExponentialBackoff` is applied to the job-offer read path. Provider fetch errors are logged by the integration service.
