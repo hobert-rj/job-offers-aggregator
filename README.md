@@ -1,4 +1,4 @@
-# my-job-offers-app
+# Job Offers Aggregator
 
 NestJS backend that fetches job offers from two external providers on a schedule, normalizes them into a single schema, stores them in PostgreSQL, and serves them through a filterable REST API.
 
